@@ -1,0 +1,6 @@
+[auth]
+site_url = "https://app.example.com"
+additional_redirect_urls = ["https://app.example.com/auth/callback"]
+
+[functions.stripe-webhook]
+verify_jwt = false
