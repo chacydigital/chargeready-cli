@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { findLineNumber, readTextFile, stripSqlComments, walkFiles } from "../fs-utils.js";
 import type { CheckContext, CheckPlugin, CheckResult, Finding } from "../types.js";
@@ -124,6 +125,54 @@ function isAlwaysTrueExpr(expr: string): boolean {
   return /^true$/i.test(inner);
 }
 
+function packageJsonHasSupabaseDep(absPath: string): boolean {
+  const raw = readTextFile(absPath);
+  if (raw === null) return false;
+  try {
+    const parsed = JSON.parse(raw) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+    };
+    const bags = [
+      parsed.dependencies,
+      parsed.devDependencies,
+      parsed.optionalDependencies,
+      parsed.peerDependencies,
+    ];
+    return bags.some((bag) =>
+      Object.keys(bag ?? {}).some((name) => name.startsWith("@supabase/")),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isClearlySupabaseProject(
+  dir: string,
+  files: { absPath: string; relPath: string }[],
+): boolean {
+  if (fs.existsSync(path.join(dir, "supabase", "config.toml"))) return true;
+  return files.some(
+    (file) =>
+      path.posix.basename(file.relPath) === "package.json" &&
+      packageJsonHasSupabaseDep(file.absPath),
+  );
+}
+
+function isD1Project(dir: string): boolean {
+  for (const name of ["wrangler.toml", "wrangler.json", "wrangler.jsonc"]) {
+    const raw = readTextFile(path.join(dir, name));
+    if (raw !== null && /\bd1_databases\b/.test(raw)) return true;
+  }
+  return false;
+}
+
+function isSupabaseMigration(relPath: string): boolean {
+  return relPath.replaceAll("\\", "/").startsWith("supabase/migrations/");
+}
+
 export const crSupa03: CheckPlugin = {
   id: "CR-SUPA-03",
   title: "SQL migrations enable RLS, scope policies, and harden SECURITY DEFINER",
@@ -134,16 +183,38 @@ export const crSupa03: CheckPlugin = {
       ignoreNonProdFiles: true,
     });
 
-    const sqlFiles = files.filter(
+    const allSqlFiles = files.filter(
       (f) => path.posix.extname(f.relPath).toLowerCase() === ".sql",
     );
+    const supabaseProject = isClearlySupabaseProject(ctx.dir, files);
+    const d1Project = isD1Project(ctx.dir);
+    const skippedSql: string[] = [];
+    const sqlFiles = allSqlFiles.filter((file) => {
+      if (isSupabaseMigration(file.relPath)) return true;
+      if (d1Project && !file.relPath.replaceAll("\\", "/").startsWith("supabase/")) {
+        skippedSql.push(file.relPath);
+        return false;
+      }
+      if (supabaseProject) return true;
+      skippedSql.push(file.relPath);
+      return false;
+    });
+
+    const notes: string[] = [];
+    if (d1Project && skippedSql.length > 0) {
+      notes.push(
+        `skipped non-Supabase SQL in D1 project: ${skippedSql.join(", ")}`,
+      );
+    }
 
     if (sqlFiles.length === 0) {
-      return {
+      const empty: CheckResult = {
         checkId: "CR-SUPA-03",
         status: "pass",
         findings: [],
       };
+      if (notes.length > 0) empty.notes = notes;
+      return empty;
     }
 
     const tables: TableDef[] = [];
@@ -315,10 +386,12 @@ export const crSupa03: CheckPlugin = {
       }
     }
 
-    return {
+    const result: CheckResult = {
       checkId: "CR-SUPA-03",
       status: findings.length > 0 ? "fail" : "pass",
       findings,
     };
+    if (notes.length > 0) result.notes = notes;
+    return result;
   },
 };

@@ -1,0 +1,8 @@
+name = "workers-d1-app"
+main = "src/stripe-webhook.ts"
+compatibility_date = "2026-12-31"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "workers-d1-app"
+database_id = "00000000-0000-0000-0000-000000000000"

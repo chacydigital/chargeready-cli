@@ -1,0 +1,5 @@
+{
+  "name": "workers-d1-app",
+  "private": true,
+  "type": "module"
+}

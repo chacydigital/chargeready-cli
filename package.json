@@ -1,6 +1,6 @@
 {
   "name": "chargeready",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Local-first pre-live Stripe & Supabase cutover verifier for Lovable, Bolt, Cursor, Claude Code, Replit, and Antigravity apps.",
   "type": "module",
   "license": "MIT",
@@ -27,7 +27,9 @@
   "scripts": {
     "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/cli.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "secret-scan": "node scripts/secret-scan.mjs",
+    "fixtures": "node test/materialize-fixtures.mjs",
+    "test": "npm run fixtures && npm run build && node --test test/*.test.mjs"
   },
   "keywords": [
     "stripe",

@@ -39,6 +39,8 @@ export interface CheckResult {
   status: Status;
   findings: Finding[];
   skipReason?: string;
+  /** Informational notes that do not change pass/fail by themselves. */
+  notes?: string[];
 }
 
 export type FetchLike = (

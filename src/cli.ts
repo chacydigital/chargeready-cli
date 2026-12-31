@@ -9,7 +9,7 @@ import { redactSecrets } from "./redactor.js";
 import { runChecks } from "./runner.js";
 import type { CheckContext } from "./types.js";
 
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 
 async function main(): Promise<number> {
   const knownIds = new Set(FREE_CHECKS.map((c) => c.id));

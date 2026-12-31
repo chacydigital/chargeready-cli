@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 
-export const supabase = createClient("https://example.supabase.co", "__CR_EYJ__hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.FAKE.anon");
+export const supabase = createClient("https://example.supabase.co", "__FAKE_ANON_JWT__");
 
 export function subscribeAuth(setUserId: (id: string | null) => void) {
   return supabase.auth.onAuthStateChange((_event, session) => {

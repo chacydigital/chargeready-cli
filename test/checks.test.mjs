@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { importSrc, withTempProject, materializeFixture } from "./_helpers.mjs";
+import { fakeJwt, fakePkLive, fakePkTest, fakeSkLive } from "./fake-keys.mjs";
+import { importSrc, withTempProject } from "./_helpers.mjs";
 
-const FIXTURES_DIR = path.resolve(import.meta.dirname, "fixtures");
-const BROKEN_APP = materializeFixture("broken-app");
-const FIXED_APP = materializeFixture("fixed-app");
+const FIXTURES_DIR = path.resolve(import.meta.dirname, ".generated");
+const BROKEN_APP = path.join(FIXTURES_DIR, "broken-app");
+const FIXED_APP = path.join(FIXTURES_DIR, "fixed-app");
+const WORKERS_D1_APP = path.join(FIXTURES_DIR, "workers-d1-app");
 
 const {
   crEnv01,
@@ -64,9 +66,9 @@ describe("CR-ENV-01", () => {
       assert.equal(f.file, ".env.production");
     }
     const serialized = JSON.stringify(res);
-    assert.equal(serialized.includes("pk_test_FAKEBrokenKey1234567890"), false);
-    assert.equal(serialized.includes("sk_" + "live_" + "FAKELeakedSecret1234567890"), false);
-    assert.equal(serialized.includes("e" + "yJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.FAKE." + "service_" + "role"), false);
+    assert.equal(serialized.includes(fakePkTest("BrokenKey1234567890")), false);
+    assert.equal(serialized.includes(fakeSkLive("LeakedSecret1234567890")), false);
+    assert.equal(serialized.includes(fakeJwt("service_role")), false);
     assert.match(serialized, /••••/);
   });
 
@@ -78,10 +80,10 @@ describe("CR-ENV-01", () => {
 
   it("ignores .env.example, *.test.ts, and nested fixtures/ subfolders inside the target", async () => {
     const proj = withTempProject({
-      ".env.example": "NEXT_PUBLIC_STRIPE_SECRET=" + "sk_" + "live_" + "FAKEExampleOnly9999\n",
-      "src/helper.test.ts": 'const k = "' + "sk_" + "live_" + 'FAKETestOnly9999";\n',
-      "test/fixtures/sample/.env.production": "VITE_STRIPE_PK=pk_test_FAKENested9999\n",
-      ".env.production": "VITE_STRIPE_PK=" + "pk_" + "live_" + "FAKELiveOk1234\n",
+      ".env.example": `NEXT_PUBLIC_STRIPE_SECRET=${fakeSkLive("ExampleOnly9999")}\n`,
+      "src/helper.test.ts": `const k = "${fakeSkLive("TestOnly9999")}";\n`,
+      "test/fixtures/sample/.env.production": `VITE_STRIPE_PK=${fakePkTest("Nested9999")}\n`,
+      ".env.production": `VITE_STRIPE_PK=${fakePkLive("LiveOk1234")}\n`,
     });
     try {
       const res = await crEnv01.run({ dir: proj.dir });
@@ -92,12 +94,12 @@ describe("CR-ENV-01", () => {
     }
   });
 
-  it("detects " + "service_" + "role JWT via decoded base64url role claim even without SERVICE_ROLE in var name", async () => {
+  it("detects service_role JWT via decoded base64url role claim even without SERVICE_ROLE in var name", async () => {
     const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
-    const payload = Buffer.from(JSON.stringify({ role: "service_" + "role", marker: "FAKE" })).toString(
-      "base64url",
-    );
-    const jwt = `${header}.${payload}.FAKEsig9999`;
+    const payload = Buffer.from(
+      JSON.stringify({ role: "service_role", marker: "_FAKE_FOR_TESTS_" }),
+    ).toString("base64url");
+    const jwt = `${header}.${payload}._FAKE_FOR_TESTS_sig9999`;
     const proj = withTempProject({
       ".env.production": `VITE_DB_KEY=${jwt}\n`,
     });
@@ -158,6 +160,54 @@ describe("CR-STRIPE-01", () => {
     const res = await crStripe01.run({ dir: FIXED_APP });
     assert.equal(res.status, "pass");
     assert.equal(res.findings.length, 0);
+  });
+
+  it("reports LOW for manual Web Crypto HMAC verification on workers-d1-app", async () => {
+    const res = await crStripe01.run({ dir: WORKERS_D1_APP });
+    assert.equal(res.status, "fail");
+    assert.equal(res.findings.length, 1);
+    assert.equal(res.findings[0].severity, "low");
+    assert.equal(
+      res.findings[0].title.includes(
+        "manual Stripe signature verification detected; static check can't confirm it end to end",
+      ),
+      true,
+    );
+  });
+
+  it("reports LOW, not OK, when HMAC and timingSafeEqual live in a helper that also signs unrelated payloads", async () => {
+    const res = await crStripe01.run({
+      dir: path.join(FIXTURES_DIR, "manual-hmac-multifile"),
+    });
+    assert.equal(res.status, "fail");
+    assert.equal(res.findings.length, 1);
+    assert.equal(res.findings[0].severity, "low");
+    assert.equal(res.findings.some((f) => f.severity === "critical" || f.severity === "high"), false);
+  });
+
+  it("flags HMAC with a plain === compare as high", async () => {
+    const res = await crStripe01.run({
+      dir: path.join(FIXTURES_DIR, "manual-hmac-plain-eq"),
+    });
+    assert.equal(res.status, "fail");
+    assert.equal(res.findings.some((f) => f.severity === "high"), true);
+    assert.equal(res.findings.some((f) => f.severity === "critical"), false);
+  });
+
+  it("flags a stripe-signature read with no HMAC as critical", async () => {
+    const res = await crStripe01.run({
+      dir: path.join(FIXTURES_DIR, "header-no-hmac"),
+    });
+    assert.equal(res.status, "fail");
+    assert.equal(res.findings.some((f) => f.severity === "critical"), true);
+  });
+
+  it("flags manual HMAC with no timestamp check as medium", async () => {
+    const res = await crStripe01.run({
+      dir: path.join(FIXTURES_DIR, "manual-hmac-no-timestamp"),
+    });
+    assert.equal(res.findings.some((f) => f.severity === "medium"), true);
+    assert.equal(res.findings.some((f) => f.severity === "critical" || f.severity === "high"), false);
   });
 
   it("recognizes synchronous constructEvent (Node) and delegated helper imports", async () => {
@@ -268,6 +318,42 @@ describe("CR-SUPA-03", () => {
     } finally {
       proj.cleanup();
     }
+  });
+
+  it("skips D1 SQL outside supabase/ and reports the skipped files", async () => {
+    const res = await crSupa03.run({ dir: WORKERS_D1_APP });
+    assert.equal(res.status, "pass");
+    assert.equal(res.findings.length, 0);
+    assert.equal(
+      (res.notes ?? []).some((note) => note.includes("migrations/0001_init.sql")),
+      true,
+    );
+  });
+
+  it("flags a Supabase project table missing RLS as critical", async () => {
+    const res = await crSupa03.run({
+      dir: path.join(FIXTURES_DIR, "supabase-missing-rls"),
+    });
+    assert.equal(res.status, "fail");
+    assert.equal(
+      res.findings.some(
+        (f) => f.severity === "critical" && f.title.includes('Table "orders" missing ENABLE ROW LEVEL SECURITY'),
+      ),
+      true,
+    );
+  });
+
+  it("still scans Supabase SQL outside supabase/ when @supabase/supabase-js is a dependency", async () => {
+    const res = await crSupa03.run({
+      dir: path.join(FIXTURES_DIR, "supabase-sql-outside"),
+    });
+    assert.equal(res.status, "fail");
+    assert.equal(
+      res.findings.some(
+        (f) => f.severity === "critical" && f.title.includes('Table "invoices" missing ENABLE ROW LEVEL SECURITY'),
+      ),
+      true,
+    );
   });
 
   it("emits medium (not critical) for public read-only SELECT USING (true)", async () => {

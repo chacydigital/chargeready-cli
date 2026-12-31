@@ -94,5 +94,8 @@ export function redactCheckResult(result: CheckResult): CheckResult {
   if (result.skipReason !== undefined) {
     redacted.skipReason = redactSecrets(result.skipReason);
   }
+  if (result.notes !== undefined) {
+    redacted.notes = result.notes.map((note) => redactSecrets(note));
+  }
   return redacted;
 }

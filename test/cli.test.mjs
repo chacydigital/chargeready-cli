@@ -3,12 +3,13 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { withTempProject, materializeFixture } from "./_helpers.mjs";
+import { fakeRkLive, fakeSkLive, fakeWhsec } from "./fake-keys.mjs";
+import { withTempProject } from "./_helpers.mjs";
 
 const CLI_ROOT = path.resolve(import.meta.dirname, "..");
 const CLI_BIN = path.join(CLI_ROOT, "dist", "cli.mjs");
-const BROKEN_APP = materializeFixture("broken-app");
-const FIXED_APP = materializeFixture("fixed-app");
+const BROKEN_APP = path.join(CLI_ROOT, "test", ".generated", "broken-app");
+const FIXED_APP = path.join(CLI_ROOT, "test", ".generated", "fixed-app");
 
 function runCli(args, env = {}) {
   return spawnSync(process.execPath, [CLI_BIN, ...args], {
@@ -67,7 +68,7 @@ describe("CLI end-to-end", () => {
   it("handles --only, --skip, --ci, --fail-on, --version, and --help", () => {
     const ver = runCli(["--version"]);
     assert.equal(ver.status, 0);
-    assert.equal(ver.stdout.trim(), "1.0.0");
+    assert.equal(ver.stdout.trim(), "1.0.1");
 
     const help = runCli(["--help"]);
     assert.equal(help.status, 0);
@@ -108,9 +109,9 @@ describe("CLI end-to-end", () => {
 describe("Cross-cutting acceptance checks (M1)", () => {
   it("never leaks synthetic raw secrets in text or JSON output", () => {
     const secrets = [
-      "sk_" + "live_" + "FAKETESTSECRET9999",
-      "wh" + "sec_" + "FAKETESTSECRET9999",
-      "rk_" + "live_" + "FAKETESTSECRET9999",
+      fakeSkLive("TESTSECRET9999"),
+      fakeWhsec("TESTSECRET9999"),
+      fakeRkLive("TESTSECRET9999"),
     ];
     const proj = withTempProject({
       ".env.production": [

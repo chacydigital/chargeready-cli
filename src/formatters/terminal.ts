@@ -57,7 +57,11 @@ function formatNonFail(enabled: boolean, result: CheckResult, title: string): st
   if (result.status === "pass") {
     const tag = colorize(enabled, ANSI.green, "PASS");
     const badge = colorize(enabled, ANSI.dim, "[OK]      ");
-    return `  ${tag}  ${badge} ${result.checkId}  ${title}`;
+    const lines = [`  ${tag}  ${badge} ${result.checkId}  ${title}`];
+    for (const note of result.notes ?? []) {
+      lines.push(`        INFO: ${note}`);
+    }
+    return lines.join("\n");
   }
   const tag = colorize(enabled, ANSI.cyan, "SKIP");
   const badge = colorize(enabled, ANSI.dim, "[INFO]    ");
